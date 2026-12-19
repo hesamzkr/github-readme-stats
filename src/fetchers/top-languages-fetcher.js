@@ -26,7 +26,8 @@ const fetcher = (variables, token) => {
       query: `
       query userInfo($login: String!, $affiliations: [RepositoryAffiliation], $after: String) {
         user(login: $login) {
-          repositories(ownerAffiliations: $affiliations, isFork: false, first: 100, after: $after) {
+          # affiliations defaults to OWNER and COLLABORATOR, which drops most organization repos
+          repositories(affiliations: $affiliations, ownerAffiliations: $affiliations, isFork: false, first: 100, after: $after) {
             pageInfo {
               hasNextPage
               endCursor
