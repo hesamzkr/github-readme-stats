@@ -24,10 +24,13 @@ const fetcher = (variables, token) => {
   return request(
     {
       query: `
-      query userInfo($login: String!) {
+      query userInfo($login: String!, $affiliations: [RepositoryAffiliation], $after: String) {
         user(login: $login) {
-          # fetch only owner repos & not forks
-          repositories(ownerAffiliations: OWNER, isFork: false, first: 100) {
+          repositories(ownerAffiliations: $affiliations, isFork: false, first: 100, after: $after) {
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
             nodes {
               name
               languages(first: 10, orderBy: {field: SIZE, direction: DESC}) {
@@ -57,26 +60,12 @@ const fetcher = (variables, token) => {
  */
 
 /**
- * Fetch top languages for a given username.
+ * Throw a CustomError when the GraphQL response carries errors.
  *
- * @param {string} username GitHub username.
- * @param {string[]} exclude_repo List of repositories to exclude.
- * @param {number} size_weight Weightage to be given to size.
- * @param {number} count_weight Weightage to be given to count.
- * @returns {Promise<TopLangData>} Top languages data.
+ * @param {AxiosResponse} res Fetcher response.
+ * @returns {void}
  */
-const fetchTopLanguages = async (
-  username,
-  exclude_repo = [],
-  size_weight = 1,
-  count_weight = 0,
-) => {
-  if (!username) {
-    throw new MissingParamError(["username"]);
-  }
-
-  const res = await retryer(fetcher, { login: username });
-
+const throwOnErrors = (res) => {
   if (res.data.errors) {
     logger.error(res.data.errors);
     if (res.data.errors[0].type === "NOT_FOUND") {
@@ -96,8 +85,23 @@ const fetchTopLanguages = async (
       CustomError.GRAPHQL_ERROR,
     );
   }
+};
 
-  let repoNodes = res.data.data.user.repositories.nodes;
+/**
+ * Sum language sizes over repositories.
+ *
+ * @param {any[]} repoNodes Repository nodes.
+ * @param {string[]} exclude_repo List of repositories to exclude.
+ * @param {number} size_weight Weightage to be given to size.
+ * @param {number} count_weight Weightage to be given to count.
+ * @returns {TopLangData} Top languages data.
+ */
+const aggregateLanguages = (
+  repoNodes,
+  exclude_repo,
+  size_weight,
+  count_weight,
+) => {
   let repoToHide = {};
 
   // populate repoToHide map for quick lookup
@@ -160,6 +164,53 @@ const fetchTopLanguages = async (
     }, {});
 
   return topLangs;
+};
+
+/**
+ * Fetch top languages for a given username.
+ *
+ * @param {string} username GitHub username.
+ * @param {string[]} exclude_repo List of repositories to exclude.
+ * @param {number} size_weight Weightage to be given to size.
+ * @param {number} count_weight Weightage to be given to count.
+ * @param {boolean} include_orgs Also count repos of the user's organizations and repos they collaborate on.
+ * @returns {Promise<TopLangData>} Top languages data.
+ */
+const fetchTopLanguages = async (
+  username,
+  exclude_repo = [],
+  size_weight = 1,
+  count_weight = 0,
+  include_orgs = false,
+) => {
+  if (!username) {
+    throw new MissingParamError(["username"]);
+  }
+
+  const affiliations = include_orgs
+    ? ["OWNER", "ORGANIZATION_MEMBER", "COLLABORATOR"]
+    : ["OWNER"];
+  // Each page costs one request; the cap keeps a large org inside the serverless timeout.
+  const maxPages = include_orgs ? 10 : 1;
+
+  let repoNodes = [];
+  let after = null;
+  for (let page = 0; page < maxPages; page++) {
+    const res = await retryer(fetcher, {
+      login: username,
+      affiliations,
+      after,
+    });
+    throwOnErrors(res);
+    const { nodes, pageInfo } = res.data.data.user.repositories;
+    repoNodes = repoNodes.concat(nodes);
+    if (!pageInfo?.hasNextPage) {
+      break;
+    }
+    after = pageInfo.endCursor;
+  }
+
+  return aggregateLanguages(repoNodes, exclude_repo, size_weight, count_weight);
 };
 
 export { fetchTopLanguages };

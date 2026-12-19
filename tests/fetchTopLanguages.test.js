@@ -141,6 +141,48 @@ describe("FetchTopLanguages", () => {
     });
   });
 
+  it("should page through org and collaborator repositories when include_orgs is set", async () => {
+    const page = (name, size, hasNextPage, endCursor) => ({
+      data: {
+        user: {
+          repositories: {
+            pageInfo: { hasNextPage, endCursor },
+            nodes: [
+              {
+                name,
+                languages: {
+                  edges: [{ size, node: { color: "#0ff", name: "Go" } }],
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const sent = [];
+    mock.onPost("https://api.github.com/graphql").reply((config) => {
+      const { variables } = JSON.parse(config.data);
+      sent.push(variables);
+      return [
+        200,
+        variables.after
+          ? page("org-repo", 300, false, null)
+          : page("own-repo", 100, true, "cursor-1"),
+      ];
+    });
+
+    const repo = await fetchTopLanguages("anuraghazra", [], 1, 0, true);
+
+    expect(sent.map((v) => v.after)).toStrictEqual([null, "cursor-1"]);
+    expect(sent[0].affiliations).toStrictEqual([
+      "OWNER",
+      "ORGANIZATION_MEMBER",
+      "COLLABORATOR",
+    ]);
+    expect(repo).toStrictEqual({
+      Go: { color: "#0ff", count: 2, name: "Go", size: 400 },
+    });
+  });
   it("should throw specific error when user not found", async () => {
     mock.onPost("https://api.github.com/graphql").reply(200, error);
 

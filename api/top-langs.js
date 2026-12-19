@@ -32,6 +32,7 @@ export default async (req, res) => {
     border_color,
     disable_animations,
     hide_progress,
+    include_orgs,
   } = req.query;
   res.setHeader("Content-Type", "image/svg+xml");
 
@@ -67,6 +68,7 @@ export default async (req, res) => {
       parseArray(exclude_repo),
       size_weight,
       count_weight,
+      parseBoolean(include_orgs),
     );
 
     let cacheSeconds = parseInt(
